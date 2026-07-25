@@ -1,5 +1,6 @@
 import { supabase, adminAuthClient } from "../supabase/client";
 import type { AppRole, Profile } from "../supabase/types";
+import { ilikeFilter, isUuid, normalizeSearchTerm, uuidEqFilter } from "./search";
 
 export async function listProfiles(params: {
   role?: AppRole;
@@ -18,10 +19,19 @@ export async function listProfiles(params: {
     .range(from, to);
 
   if (role) query = query.eq("role", role);
-  if (q && q.trim()) {
-    // best-effort search across common fields
-    const term = `%${q.trim()}%`;
-    query = query.or(`full_name.ilike.${term},matric_no.ilike.${term},staff_no.ilike.${term},user_id.ilike.${term}`);
+  const searchTerm = normalizeSearchTerm(q);
+  if (searchTerm) {
+    const filters = [
+      ilikeFilter("full_name", searchTerm),
+      ilikeFilter("matric_no", searchTerm),
+      ilikeFilter("staff_no", searchTerm),
+    ];
+
+    if (isUuid(searchTerm)) {
+      filters.push(uuidEqFilter("user_id", searchTerm));
+    }
+
+    query = query.or(filters.join(","));
   }
 
   const { data, error, count } = await query;

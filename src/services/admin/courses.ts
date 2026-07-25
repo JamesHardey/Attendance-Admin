@@ -1,5 +1,7 @@
 import { supabase } from "../supabase/client";
 import type { Course } from "../supabase/types";
+import { ilikeFilter, isUuid, normalizeSearchTerm, uuidEqFilter, uuidInFilter } from "./search";
+import { listProfiles } from "./profiles";
 
 export async function listCourses(params: { q?: string; page: number; pageSize: number }) {
   const { q, page, pageSize } = params;
@@ -12,9 +14,27 @@ export async function listCourses(params: { q?: string; page: number; pageSize: 
     .order("code", { ascending: true })
     .range(from, to);
 
-  if (q && q.trim()) {
-    const term = `%${q.trim()}%`;
-    query = query.or(`code.ilike.${term},title.ilike.${term},lecturer_id.ilike.${term}`);
+  const searchTerm = normalizeSearchTerm(q);
+  if (searchTerm) {
+    const filters = [ilikeFilter("code", searchTerm), ilikeFilter("title", searchTerm)];
+
+    if (isUuid(searchTerm)) {
+      filters.push(uuidEqFilter("lecturer_id", searchTerm), uuidEqFilter("id", searchTerm));
+    }
+
+    const lecturerMatches = await listProfiles({
+      role: "lecturer",
+      q: searchTerm,
+      page: 0,
+      pageSize: 500,
+    });
+    const lecturerIds = lecturerMatches.rows.map((lecturer) => lecturer.user_id);
+
+    if (lecturerIds.length > 0) {
+      filters.push(uuidInFilter("lecturer_id", lecturerIds));
+    }
+
+    query = query.or(filters.join(","));
   }
 
   const { data, error, count } = await query;

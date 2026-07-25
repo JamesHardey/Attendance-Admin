@@ -1,4 +1,7 @@
 import { supabase } from "../supabase/client";
+import { listCourses } from "./courses";
+import { listProfiles } from "./profiles";
+import { isUuid, normalizeSearchTerm, uuidEqFilter, uuidInFilter } from "./search";
 
 export type EnrollmentRow = {
   id: string;
@@ -18,9 +21,37 @@ export async function listEnrollments(params: { q?: string; page: number; pageSi
     .order("created_at", { ascending: false })
     .range(from, to);
 
-  if (q && q.trim()) {
-    const term = `%${q.trim()}%`;
-    query = query.or(`course_id.ilike.${term},student_id.ilike.${term},id.ilike.${term}`);
+  const searchTerm = normalizeSearchTerm(q);
+  if (searchTerm) {
+    const [courseMatches, studentMatches] = await Promise.all([
+      listCourses({ q: searchTerm, page: 0, pageSize: 500 }),
+      listProfiles({ role: "student", q: searchTerm, page: 0, pageSize: 500 }),
+    ]);
+    const filters = [];
+    const courseIds = courseMatches.rows.map((course) => course.id);
+    const studentIds = studentMatches.rows.map((student) => student.user_id);
+
+    if (isUuid(searchTerm)) {
+      filters.push(
+        uuidEqFilter("course_id", searchTerm),
+        uuidEqFilter("student_id", searchTerm),
+        uuidEqFilter("id", searchTerm),
+      );
+    }
+
+    if (courseIds.length > 0) {
+      filters.push(uuidInFilter("course_id", courseIds));
+    }
+
+    if (studentIds.length > 0) {
+      filters.push(uuidInFilter("student_id", studentIds));
+    }
+
+    if (filters.length === 0) {
+      return { rows: [], count: 0 };
+    }
+
+    query = query.or(filters.join(","));
   }
 
   const { data, error, count } = await query;
